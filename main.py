@@ -56,6 +56,8 @@ class Actor:
     shirt: tuple
     hair: tuple
     direction: int = 1
+    activity: str = "relaxing"
+    home_x: float = 0
 
 
 class Player(Actor):
@@ -93,7 +95,35 @@ class World:
             Actor(293, 142, "Kabir", (92, 199, 174), (24, 27, 41)),
             Actor(323, 142, "Zoya", (181, 121, 227), (45, 27, 50)),
             Actor(275, 201, "Meera", (185, 88, 108), (62, 35, 31)),
+            Actor(90, 201, "Priya", (199, 122, 158), (42, 31, 38), activity="organising", home_x=90),
+            Actor(390, 201, "Imran", (118, 171, 194), (36, 31, 38), activity="helping", home_x=390),
+            Actor(92, 142, "Farah", (195, 165, 99), (48, 35, 42), activity="reading", home_x=92),
+            Actor(397, 142, "Omar", (108, 156, 213), (35, 30, 35), activity="walking", home_x=397),
+            Actor(181, 83, "Sana", (177, 128, 183), (45, 32, 38), activity="studying", home_x=181),
+            Actor(287, 83, "Jai", (116, 188, 151), (30, 30, 37), activity="walking", home_x=287),
         ]
+        self.area = "building"
+        self.residents = {
+            "third": [
+                Actor(108, 201, "Mira", (119, 174, 211), (53, 39, 51), activity="reading", home_x=108),
+                Actor(211, 201, "Rohan", (208, 119, 92), (42, 35, 36), activity="walking", home_x=211),
+                Actor(336, 201, "Anika", (154, 128, 194), (48, 33, 42), activity="chatting", home_x=336),
+                Actor(378, 201, "Sam", (103, 181, 147), (32, 31, 37), activity="chatting", home_x=378),
+            ],
+            "third_left": [
+                Actor(130, 201, "Leena", (213, 145, 106), (42, 31, 39), activity="studying", home_x=130),
+                Actor(325, 201, "Arjun", (115, 169, 204), (33, 30, 34), activity="walking", home_x=325),
+            ],
+            "third_right": [
+                Actor(130, 201, "Diya", (194, 125, 162), (45, 32, 37), activity="tidying", home_x=130),
+                Actor(338, 201, "Vik", (181, 171, 94), (37, 34, 34), activity="walking", home_x=338),
+            ],
+            "back": [
+                Actor(145, 201, "Tara", (198, 145, 96), (46, 36, 43), activity="studying", home_x=145),
+                Actor(345, 201, "Neel", (96, 151, 188), (35, 33, 41), activity="walking", home_x=345),
+                Actor(278, 201, "Pavel", (151, 162, 102), (40, 35, 38), activity="tidying", home_x=278),
+            ],
+        }
         self.items = {
             "breakfast_tray": [310, 201, False], "training_band": [404, 83, False],
             "dinner_token": [195, 201, False],
@@ -113,10 +143,18 @@ class World:
         self.duel_active = False
         self.duel_hits = 0
         self.duel_cooldown = 0
+        self.clue_found = False
+        self.voice = None
+        self.signatures = set()
+        self.board_open = False
+        self.lanterns = {"back": (345,201), "building": (185,83), "third_left": (340,201)}
+        self.lanterns_found = set()
 
     def add_message(self, speaker, words):
         self.message = [speaker, words]
         self.message_timer = 270
+        if self.voice:
+            self.voice.say(speaker, words)
 
     def award(self, amount, speaker, words):
         reward = amount + self.streak * 5
@@ -143,7 +181,7 @@ class World:
     def update(self, hero):
         self.time += 1
         self.message_timer = max(0, self.message_timer - 1)
-        if self.quest < 9 and not self.message_timer:
+        if self.quest < 22 and not self.message_timer:
             self.mission_ticks -= 1
             if self.mission_ticks <= 0:
                 self.setback("You lost track of time.")
@@ -152,6 +190,17 @@ class World:
             self.setback("You took a wrong route back to the courtyard.")
         self.duel_cooldown = max(0, self.duel_cooldown - 1)
         hero.attack_flash = max(0, hero.attack_flash - 1)
+        for resident in self.residents.get(self.area, []):
+            if resident.activity == "walking":
+                resident.x = resident.home_x + math.sin(self.time / 65 + resident.home_x) * 25
+                resident.direction = 1 if math.cos(self.time / 65 + resident.home_x) > 0 else -1
+            elif resident.activity == "chatting":
+                resident.direction = -1 if resident.name == "Sam" else 1
+                resident.x = resident.home_x + math.sin(self.time/90+resident.home_x)*3
+            elif resident.activity in ("reading", "studying", "tidying"):
+                resident.x = resident.home_x + math.sin(self.time/110+resident.home_x)*5
+            if abs(hero.x-resident.x)<38 and abs(hero.y-resident.y)<15:
+                resident.direction = 1 if hero.x>resident.x else -1
         # Everyone normally lives in Hall 1; missions briefly draw friends into other rooms.
         zoya = next(n for n in self.npcs if n.name == "Zoya")
         kabir = next(n for n in self.npcs if n.name == "Kabir")
@@ -163,6 +212,14 @@ class World:
             kabir.x, kabir.y = 385, 83
         else:
             kabir.x, kabir.y = 293, 142
+        for npc in self.npcs:
+            if npc.name in ("Zoya", "Kabir") and npc.y == 83:
+                continue
+            base = {"Aarav":177,"Isha":263,"Kabir":293,"Zoya":323,"Meera":275}.get(npc.name,npc.home_x)
+            npc.x = base + math.sin(self.time/80+base)*(12 if npc.activity=="walking" else 7)
+            npc.direction = 1 if math.cos(self.time/80+base)>0 else -1
+            if self.area == "building" and abs(hero.x-npc.x)<38 and abs(hero.y-npc.y)<15:
+                npc.direction = 1 if hero.x>npc.x else -1
         for mote in self.particles[:]:
             mote[0] += mote[2]
             mote[1] += mote[3]
@@ -170,12 +227,18 @@ class World:
             mote[4] -= 1
             if mote[4] <= 0:
                 self.particles.remove(mote)
+        if self.quest == 22 and self.time % 18 == 0 and len(self.particles)<100:
+            for i in range(12):
+                angle=i*math.tau/12
+                self.particles.append([random.randint(75,405),random.randint(55,135),
+                                       math.cos(angle)*1.5,math.sin(angle)*1.5,25,
+                                       (255,205,105) if i%2 else (105,230,189)])
 
     def physics(self, hero, pressed):
         left = pressed[pygame.K_a] or pressed[pygame.K_LEFT]
         right = pressed[pygame.K_d] or pressed[pygame.K_RIGHT]
         vertical = int(pressed[pygame.K_s] or pressed[pygame.K_DOWN]) - int(pressed[pygame.K_w] or pressed[pygame.K_UP])
-        touching_ladder = 228 <= hero.x <= 249 and 83 <= hero.y <= 245
+        touching_ladder = self.area == "building" and 228 <= hero.x <= 249 and 83 <= hero.y <= 245
         hero.climbing = touching_ladder and (bool(vertical) or hero.climbing)
         wanted = (-1 if left else 0) + (1 if right else 0)
         # Acceleration / friction make movement responsive without looking mechanical.
@@ -215,7 +278,8 @@ class World:
             hero.y = max(83, min(245, hero.y))
         hero.grounded = False
         hb = hero.hitbox
-        for ground in self.solids:
+        solids = self.solids if self.area == "building" else [rect(0, 201, 480, 44)]
+        for ground in solids:
             # The central ladder well is open, so the player can climb between floors.
             in_ladder_well = 224 <= hero.x <= 253 and ground.width > 100
             if hero.climbing and in_ladder_well:
@@ -236,28 +300,120 @@ class World:
 
     def nearby(self, hero):
         candidates = []
-        for n in self.npcs:
+        for n in (self.npcs if self.area == "building" else self.residents[self.area]):
             candidates.append((math.hypot(hero.x - n.x, hero.y - n.y), "npc", n))
-        for key, v in self.items.items():
-            if not v[2]: candidates.append((math.hypot(hero.x - v[0], hero.y - v[1]), "item", key))
+        if self.area == "building":
+            for key, v in self.items.items():
+                if not v[2]: candidates.append((math.hypot(hero.x - v[0], hero.y - v[1]), "item", key))
+        elif self.area == "third_right" and self.quest == 11 and not self.clue_found:
+            candidates.append((math.hypot(hero.x-408,hero.y-201),"item","dinner_plan"))
+        elif self.area == "back" and self.quest == 16:
+            candidates.append((math.hypot(hero.x-224,hero.y-201),"item","noticeboard"))
+        if self.quest == 19 and self.area in self.lanterns and self.area not in self.lanterns_found:
+            lx,ly=self.lanterns[self.area]
+            candidates.append((math.hypot(hero.x-lx,hero.y-ly),"item","festival_lantern"))
+        if self.quest == 21 and self.area == "third":
+            candidates.append((math.hypot(hero.x-238,hero.y-201),"item","beacon"))
         candidates.sort(key=lambda a: a[0])
         candidates = [c for c in candidates if c[0] < 28]
         # Prefer the active objective when an NPC stands beside a collectible.
         target = self.target()
         for c in candidates:
             name = c[2].name if c[1] == "npc" else c[2]
-            if name == target:
+            if name == target or (self.quest == 19 and name == "festival_lantern"):
                 return c
         return candidates[0] if candidates else None
 
+    def door(self, hero):
+        if self.area == "third" and hero.x > 300:
+            self.area = "third_right"
+            hero.x, hero.y, hero.vx, hero.vy = 55, 201, 0, 0
+            self.add_message("ROOM 302", "Diya and Vik share this room. Search the shelves for the dinner plan.")
+            return
+        if self.area == "third" and 85 < hero.x < 165:
+            self.area = "third_left"
+            hero.x, hero.y, hero.vx, hero.vy = 55, 201, 0, 0
+            self.add_message("ROOM 301", "Leena and Arjun live here. Their study corner is always busy.")
+            return
+        if self.area != "building":
+            if hero.x < 76:
+                old = self.area
+                self.area = "third" if old in ("third_left", "third_right") else "building"
+                hero.x, hero.y = ((120,201) if old == "third_left" else (360,201)) if self.area == "third" else ((91,142) if old == "back" else (410,83))
+                hero.vx = hero.vy = 0
+                self.add_message("DEV", "Back in the main hostel. The other residents have their own routines.")
+            else:
+                self.add_message("DOOR", "The exit is on the left. Walk up to it and press Q.")
+            return
+        if abs(hero.x - 87) < 25 and abs(hero.y - 142) < 22:
+            self.area = "back"
+            self.add_message("HALL 1 BACK ROOM", "A quiet extra room behind the hall. Tara studies here, and Neel checks the shelves.")
+        elif abs(hero.x - 410) < 28 and abs(hero.y - 83) < 22:
+            self.area = "third"
+            self.add_message("THIRD FLOOR", "Mira, Rohan, Anika, and Sam live up here. Explore their rooms and shared hall.")
+        else:
+            self.add_message("DOOR", "Find the lit Q door in Hall 1 or at the top-right stair landing.")
+            return
+        hero.x, hero.y, hero.vx, hero.vy = 55, 201, 0, 0
+
     def target(self):
         return ["Aarav", "breakfast_tray", "Isha", "Zoya", "training_band",
-                "Aarav", "Aarav", "dinner_token", "Aarav", None][self.quest]
+                "Aarav", "Aarav", "dinner_token", "Aarav", "Mira", "Rohan",
+                "dinner_plan", "Meera", "Aarav", "Priya", None,
+                "noticeboard", "Priya", "Aarav", None, "Priya", "beacon", None][self.quest]
 
     def interact(self, hero):
         near = self.nearby(hero)
         if not near: return
         _, kind, target = near
+        if target == "festival_lantern" and self.quest == 19:
+            self.lanterns_found.add(self.area)
+            if len(self.lanterns_found) == 3:
+                self.quest = 20
+                self.award(125,"LANTERN RELAY","All three lanterns collected! Return to Priya in the mess.")
+            else:
+                self.award(55,"LANTERN RELAY",f"Lantern {len(self.lanterns_found)}/3! Search another area.")
+            return
+        if target == "beacon" and self.quest == 21:
+            self.quest = 22
+            self.award(200,"FESTIVAL FINALE","The beacon lights up! Every floor joins the celebration.")
+            return
+        if target == "noticeboard" and self.area == "back" and self.quest == 16:
+            self.board_open = True
+            self.add_message("NOTICEBOARD", "Three lanterns, one answer. Press 1, 2, or 3 to choose the middle lantern.")
+            return
+        if target == "dinner_plan" and self.area == "third_right" and self.quest == 11:
+            self.clue_found = True
+            self.quest = 12
+            self.award(90,"DEV","Found it! The dinner plan was tucked behind the bookshelf. Take it to Meera.")
+            return
+        if self.area != "building":
+            lines = {
+                "Mira": "I'm reading before dinner. The library downstairs has great books.",
+                "Rohan": "I stretch my legs between study sessions. This floor has the best view.",
+                "Anika": "Sam and I are planning a board-game night. Come visit anytime.",
+                "Sam": "I'll bring snacks! People from every floor are welcome.",
+                "Tara": "This is our quiet study corner. You can take a break here too.",
+                "Neel": "I keep the spare books and games tidy in this room.",
+                "Leena": "I am finishing homework. Arjun is practising for the quiz.",
+                "Arjun": "The study table is free if you need it.",
+                "Diya": "Someone mixed up the dinner plan. Look by the shelf at the far end.",
+                "Vik": "I saw the plan beside our bookshelf. Bring it back to Meera.",
+                "Pavel": "I keep the board tidy. The middle lantern is our festival symbol.",
+            }
+            if target.name in ("Tara", "Leena") and self.quest == 15:
+                self.collect_signature(target.name)
+                return
+            if target.name == "Mira" and self.quest == 9:
+                self.quest = 10
+                self.award(55, "MIRA", "The dinner plan vanished! Rohan saw someone carry it toward Room 302.")
+                return
+            if target.name == "Rohan" and self.quest == 10:
+                self.quest = 11
+                self.award(65, "ROHAN", "I found a clue near the window. Search the far shelf in Room 302.")
+                return
+            self.add_message(target.name.upper(), lines[target.name])
+            return
         if kind == "item":
             required = {"breakfast_tray": 1, "training_band": 4, "dinner_token": 7}[target]
             if self.quest != required:
@@ -274,6 +430,30 @@ class World:
                 self.quest = max(self.quest, 8)
                 self.award(75, "DINNER TOKEN", "DEV: Dinner time. Bring the token back to your hall crew.")
             return
+        if target.name == "Priya":
+            if self.quest == 14:
+                self.quest = 15
+                self.award(75,"PRIYA","Help set up our floor festival. Find Tara, Leena, and Imran in any order for three clues.")
+            elif self.quest == 17:
+                self.quest = 18
+                self.award(100,"PRIYA","You solved the puzzle! Ask Aarav to start the lantern relay.")
+            elif self.quest == 20:
+                self.quest = 21
+                self.award(120,"PRIYA","Great teamwork! The final beacon is in the third-floor hall. Go light it!")
+            else:
+                self.add_message("PRIYA","The festival brings every floor together. Keep looking for your current clue.")
+            return
+        if target.name == "Imran" and self.quest == 15:
+            self.collect_signature("Imran")
+            return
+        if target.name in ("Imran","Farah","Omar","Sana","Jai"):
+            lines={"Imran":"I help in the mess. The festival setup needs every floor.",
+                   "Farah":"I am borrowing a book before the evening games.",
+                   "Omar":"I keep moving between the rooms to check on everyone.",
+                   "Sana":"The study hall is a good place to plan a puzzle.",
+                   "Jai":"I am practising a tune for the festival."}
+            self.add_message(target.name.upper(),lines[target.name])
+            return
         if target.name == "Aarav":
             if self.quest == 0:
                 self.quest = 1
@@ -287,12 +467,21 @@ class World:
                 self.award(110, "AARAV ↔ DEV", "AARAV: Great spar! We are friends first. Now grab dinner tokens from the mess.")
             elif self.quest == 8:
                 self.quest = 9
-                self.award(180, "HALL 1 CREW", "Everyone shares dinner, laughs, and ends the day together. Mission complete!")
+                self.award(100, "AARAV", "Dinner is ready, but the plan is missing. Ask Mira on the third floor!")
+            elif self.quest == 13:
+                self.quest = 14
+                self.award(180, "HALL 1 CREW", "Mystery solved! Everyone shares dinner and ends the day together.")
+            elif self.quest == 18:
+                self.quest = 19
+                self.award(65,"AARAV","Lantern relay! Find one in our study hall, one in the back room, and one in Room 301.")
             else:
                 self.add_message("AARAV", "Hall 1 is home. Every mission starts with your crew.")
         elif target.name == "Meera":
             if self.quest == 1: self.add_message("MEERA", "Breakfast is ready. Your glowing tray is beside the canteen counter.")
             elif self.quest == 7: self.add_message("MEERA", "Dinner token is at the right counter. Your hall is waiting!")
+            elif self.quest == 12:
+                self.quest = 13
+                self.award(125, "MEERA", "You found the dinner plan! Tell Aarav the feast is back on.")
             else: self.add_message("MEERA", "Breakfast, lunch, and dinner—this mess keeps every mission moving!")
         elif target.name == "Zoya":
             if self.quest == 3:
@@ -307,7 +496,35 @@ class World:
         elif target.name == "Kabir":
             self.add_message("KABIR", "Music Room B is upstairs. You will spot the glowing training band.")
 
+    def collect_signature(self, name):
+        if name not in self.signatures:
+            self.signatures.add(name)
+            clue={"Tara":"Look in the back room for the board.",
+                  "Leena":"The answer is between the first and third lantern.",
+                  "Imran":"Our festival colour is gold."}[name]
+            if len(self.signatures)==3:
+                self.quest=16
+                self.award(105,name.upper(),clue+" All three clues found! Return to the back room board.")
+            else:
+                self.award(35,name.upper(),clue+f" Clues: {len(self.signatures)}/3.")
+        else:
+            self.add_message(name.upper(),"You already have my clue. Find the other residents.")
+
+    def choose_lantern(self, number):
+        if self.quest!=16 or not self.board_open or self.area!="back":
+            return
+        self.board_open=False
+        if number==2:
+            self.quest=17
+            self.award(130,"DEV","The middle lantern lights up! Go tell Priya at the ground-floor mess.")
+        else:
+            self.score=max(0,self.score-10)
+            self.add_message("BOARD","That lantern stays dark. Think about Leena's clue and try again. -10 score.")
+
     def spar(self, hero):
+        if self.area != "building":
+            self.add_message("PRACTICE", "Aarav is in the first-floor hall.")
+            return
         aarav = next(n for n in self.npcs if n.name == "Aarav")
         close = math.hypot(hero.x - aarav.x, hero.y - aarav.y) < 42
         if self.quest != 5 or not close:
@@ -336,7 +553,14 @@ class World:
             "Level 1 · Meet Aarav in Hall 1", "Level 1 · Visit Meera's breakfast counter", "Level 1 · Give the breakfast tray to Isha",
             "Level 2 · Meet Zoya in Library Room A", "Level 2 · Find the band in Music Room B", "Level 3 · Start a friendly spar with Aarav",
             "Level 3 · Finish the spar, then talk to Aarav", "Level 4 · Collect a dinner token in the mess",
-            "Level 4 · Bring dinner back to Hall 1", "Hostel legend! The Hall 1 crew celebrates."
+            "Level 4 · Bring dinner back to Hall 1", "Level 5 · Ask Mira on floor 3",
+            "Level 5 · Follow Rohan's clue", "Level 5 · Search Room 302",
+            "Level 6 · Return the plan to Meera", "Level 6 · Tell Aarav dinner is saved",
+            "Level 7 · Ask Priya about the festival", "Level 7 · Collect Tara, Leena and Imran's clues",
+            "Level 8 · Solve the back-room lantern board", "Level 8 · Tell Priya the puzzle is solved",
+            "Level 9 · Ask Aarav to start the relay", "Level 9 · Find three lanterns across the hostel",
+            "Level 10 · Return the lanterns to Priya", "Level 10 · Light the third-floor beacon",
+            "Hostel legend! Festival night begins."
         ][self.quest]
 
 
@@ -517,8 +741,10 @@ def draw_hud(surface, world, player):
 
 def main():
     from presentation import Renderer
+    from voice import Voice
     renderer = Renderer()
     world, player = World(), Player()
+    world.voice = Voice()
     running = True
     paused = False
     accumulator = 0.0
@@ -529,10 +755,16 @@ def main():
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE: running = False
                 if event.key == pygame.K_p: paused = not paused
-                if event.key == pygame.K_r and world.quest == 9:
+                if event.key == pygame.K_v and world.voice:
+                    world.voice.enabled = not world.voice.enabled
+                if event.key == pygame.K_r and world.quest == 22:
                     world, player = World(), Player()
+                    world.voice = Voice()
                 if not paused:
                     if event.key == pygame.K_e: world.interact(player)
+                    if event.key in (pygame.K_1,pygame.K_2,pygame.K_3):
+                        world.choose_lantern(event.key-pygame.K_0)
+                    if event.key == pygame.K_q: world.door(player)
                     if event.key == pygame.K_f: world.spar(player)
                     if event.key == pygame.K_SPACE: player.jump_request = 6
         if not paused:
@@ -550,4 +782,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
