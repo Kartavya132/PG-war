@@ -11,13 +11,15 @@ pygame.init()
 
 # A small internal canvas gives the game its crisp pixel-art look.
 VW, VH, SCALE = 480, 270, 3
-screen = pygame.display.set_mode((VW * SCALE, VH * SCALE))
+screen = pygame.display.set_mode((1280, 900), pygame.RESIZABLE)
 pygame.display.set_caption("Hostel Heights")
 canvas = pygame.Surface((VW, VH))
 clock = pygame.time.Clock()
-FONT = pygame.font.Font(None, 11)
-FONT_BIG = pygame.font.Font(None, 22)
-FONT_HUGE = pygame.font.Font(None, 34)
+# Bold system faces remain readable after integer scaling, while the outline gives
+# the whole game a clean handheld-pixel-game look.
+FONT = pygame.font.SysFont("verdana", 11, bold=True)
+FONT_BIG = pygame.font.SysFont("verdana", 21, bold=True)
+FONT_HUGE = pygame.font.SysFont("verdana", 32, bold=True)
 
 SKY = (17, 29, 61)
 INK = (9, 13, 30)
@@ -32,8 +34,10 @@ def rect(x, y, w, h):
 
 def label(surface, message, x, y, color=WHITE, font=FONT, center=False):
     image = font.render(message, False, color)
+    shadow = font.render(message, False, INK)
     if center:
         x -= image.get_width() // 2
+    surface.blit(shadow, (int(x) + 1, int(y) + 1))
     surface.blit(image, (int(x), int(y)))
 
 
@@ -56,7 +60,7 @@ class Actor:
 
 class Player(Actor):
     def __init__(self):
-        super().__init__(80, 216, "Dev", (55, 127, 222), (34, 28, 38))
+        super().__init__(200, 142, "Dev", (55, 127, 222), (34, 28, 38))
         self.vx = self.vy = 0.0
         self.grounded = False
         self.climbing = False
@@ -76,23 +80,23 @@ class World:
         # Platforms read bottom-to-top like a real, stacked building.
         self.solids = [
             rect(0, 245, 480, 30),        # courtyard foundation
-            rect(28, 201, 218, 9), rect(271, 201, 181, 9),  # ground floor ceilings
+            rect(28, 201, 424, 9),
             rect(28, 142, 424, 9),         # first floor
             rect(28, 83, 424, 9),          # second floor
             rect(28, 24, 424, 9),          # rooftop / third level
             rect(20, 23, 8, 222), rect(452, 23, 8, 222),    # walls
         ]
-        self.ladders = [rect(230, 151, 17, 50), rect(230, 92, 17, 50), rect(230, 33, 17, 50)]
+        self.ladders = [rect(230, 60, 17, 185)]
         self.npcs = [
-            Actor(286, 138, "Aarav", (245, 151, 84), (31, 24, 31)),
-            Actor(322, 138, "Isha", (244, 205, 83), (36, 34, 47)),
-            Actor(358, 138, "Kabir", (92, 199, 174), (24, 27, 41)),
-            Actor(394, 138, "Zoya", (181, 121, 227), (45, 27, 50)),
-            Actor(343, 197, "Meera", (185, 88, 108), (62, 35, 31)),
+            Actor(177, 142, "Aarav", (245, 151, 84), (31, 24, 31)),
+            Actor(263, 142, "Isha", (244, 205, 83), (36, 34, 47)),
+            Actor(293, 142, "Kabir", (92, 199, 174), (24, 27, 41)),
+            Actor(323, 142, "Zoya", (181, 121, 227), (45, 27, 50)),
+            Actor(275, 201, "Meera", (185, 88, 108), (62, 35, 31)),
         ]
         self.items = {
-            "breakfast_tray": [340, 188, False], "training_band": [404, 70, False],
-            "dinner_token": [412, 188, False],
+            "breakfast_tray": [310, 201, False], "training_band": [404, 83, False],
+            "dinner_token": [195, 201, False],
         }
         self.quest = 0
         self.score = 0
@@ -102,7 +106,7 @@ class World:
         self.checkpoint = (80, 201)
         self.particles = []
         self.rain = [[random.randrange(VW), random.randrange(VH), random.randrange(1, 3)] for _ in range(68)]
-        self.message = ["AARAV", "Hey Dev! Welcome to Hostel Heights. Meet me by the mess."]
+        self.message = ["DEV", "First day in Hall 1. Aarav is just to my left. E to talk; W/S to climb the central ladder."]
         self.message_timer = 330
         self.notice = ""
         self.time = 0
@@ -115,12 +119,13 @@ class World:
         self.message_timer = 270
 
     def award(self, amount, speaker, words):
-        self.score += amount + self.streak * 5
+        reward = amount + self.streak * 5
+        self.score += reward
         self.streak = min(8, self.streak + 1)
         self.mission_ticks = min(60 * 99, self.mission_ticks + 60 * 13)
         # A completed task becomes a safe restart point rather than a harsh full reset.
         self.checkpoint = (self.checkpoint_for_quest()[0], self.checkpoint_for_quest()[1])
-        self.add_message(speaker, words + f"  +{amount + (self.streak - 1) * 5} score!")
+        self.add_message(speaker, words + f"  +{reward} score!")
 
     def checkpoint_for_quest(self):
         if self.quest >= 7: return (280, 142)
@@ -136,7 +141,9 @@ class World:
         self.add_message("MISSION RESET", words + "  -20 score. Keep going!")
 
     def update(self, hero):
-        if self.quest < 9:
+        self.time += 1
+        self.message_timer = max(0, self.message_timer - 1)
+        if self.quest < 9 and not self.message_timer:
             self.mission_ticks -= 1
             if self.mission_ticks <= 0:
                 self.setback("You lost track of time.")
@@ -149,19 +156,27 @@ class World:
         zoya = next(n for n in self.npcs if n.name == "Zoya")
         kabir = next(n for n in self.npcs if n.name == "Kabir")
         if self.quest == 3:
-            zoya.x, zoya.y = 100, 79
+            zoya.x, zoya.y = 100, 83
         else:
-            zoya.x, zoya.y = 394, 138
+            zoya.x, zoya.y = 323, 142
         if self.quest == 4:
-            kabir.x, kabir.y = 402, 79
+            kabir.x, kabir.y = 385, 83
         else:
-            kabir.x, kabir.y = 358, 138
+            kabir.x, kabir.y = 293, 142
+        for mote in self.particles[:]:
+            mote[0] += mote[2]
+            mote[1] += mote[3]
+            mote[3] += .04
+            mote[4] -= 1
+            if mote[4] <= 0:
+                self.particles.remove(mote)
 
     def physics(self, hero, pressed):
         left = pressed[pygame.K_a] or pressed[pygame.K_LEFT]
         right = pressed[pygame.K_d] or pressed[pygame.K_RIGHT]
-        touching_ladder = any(hero.hitbox.colliderect(l) for l in self.ladders)
-        hero.climbing = touching_ladder and (pressed[pygame.K_w] or pressed[pygame.K_UP] or pressed[pygame.K_s] or pressed[pygame.K_DOWN])
+        vertical = int(pressed[pygame.K_s] or pressed[pygame.K_DOWN]) - int(pressed[pygame.K_w] or pressed[pygame.K_UP])
+        touching_ladder = 228 <= hero.x <= 249 and 83 <= hero.y <= 245
+        hero.climbing = touching_ladder and (bool(vertical) or hero.climbing)
         wanted = (-1 if left else 0) + (1 if right else 0)
         # Acceleration / friction make movement responsive without looking mechanical.
         hero.vx += wanted * .18
@@ -171,8 +186,8 @@ class World:
             hero.direction = wanted
             hero.walk += abs(hero.vx) * .8
         if hero.climbing:
-            vertical = (-1 if pressed[pygame.K_w] or pressed[pygame.K_UP] else 0) + (1 if pressed[pygame.K_s] or pressed[pygame.K_DOWN] else 0)
             hero.vy = vertical * 1.15
+            hero.jump_request = 0
         else:
             hero.vy = min(hero.vy + .22, 4.0)
             hero.coyote = 7 if hero.grounded else max(0, hero.coyote - 1)
@@ -186,15 +201,18 @@ class World:
                     self.particles.append([hero.x, hero.y, random.uniform(-.8, .8), random.uniform(.2, 1.1), 18, (174, 211, 255)])
         hero.x += hero.vx
         hero.x = max(34, min(445, hero.x))
-        # horizontal collision
-        hb = hero.hitbox
-        for wall in self.solids:
-            if hb.colliderect(wall):
-                if hero.vx > 0: hero.x = wall.left - 5
-                elif hero.vx < 0: hero.x = wall.right + 5
-                hero.vx = 0
-                hb = hero.hitbox
+        # Floor slabs must never act as horizontal walls inside the ladder shaft.
+        if hero.climbing and not 228 <= hero.x <= 249:
+            hero.climbing = False
+            for level in (83, 142, 201, 245):
+                if abs(hero.y - level) < 12:
+                    hero.y = level
+                    hero.vy = 0
+                    break
+        previous_y = hero.y
         hero.y += hero.vy
+        if hero.climbing:
+            hero.y = max(83, min(245, hero.y))
         hero.grounded = False
         hb = hero.hitbox
         for ground in self.solids:
@@ -202,7 +220,9 @@ class World:
             in_ladder_well = 224 <= hero.x <= 253 and ground.width > 100
             if hero.climbing and in_ladder_well:
                 continue
-            if hb.colliderect(ground):
+            crossed_top = (hero.vy >= 0 and previous_y <= ground.top <= hero.y
+                           and hero.x + 5 > ground.left and hero.x - 5 < ground.right)
+            if crossed_top or hb.colliderect(ground):
                 if hero.vy >= 0:
                     hero.y = ground.top
                     if not hero.grounded and hero.vy > 1.5:
@@ -221,7 +241,18 @@ class World:
         for key, v in self.items.items():
             if not v[2]: candidates.append((math.hypot(hero.x - v[0], hero.y - v[1]), "item", key))
         candidates.sort(key=lambda a: a[0])
-        return candidates[0] if candidates and candidates[0][0] < 28 else None
+        candidates = [c for c in candidates if c[0] < 28]
+        # Prefer the active objective when an NPC stands beside a collectible.
+        target = self.target()
+        for c in candidates:
+            name = c[2].name if c[1] == "npc" else c[2]
+            if name == target:
+                return c
+        return candidates[0] if candidates else None
+
+    def target(self):
+        return ["Aarav", "breakfast_tray", "Isha", "Zoya", "training_band",
+                "Aarav", "Aarav", "dinner_token", "Aarav", None][self.quest]
 
     def interact(self, hero):
         near = self.nearby(hero)
@@ -229,7 +260,7 @@ class World:
         _, kind, target = near
         if kind == "item":
             required = {"breakfast_tray": 1, "training_band": 4, "dinner_token": 7}[target]
-            if self.quest < required:
+            if self.quest != required:
                 self.add_message("NOT YET", "Complete the current mission first—your friends will point the way.")
                 return
             self.items[target][2] = True
@@ -248,8 +279,7 @@ class World:
                 self.quest = 1
                 self.award(30, "AARAV ↔ DEV", "AARAV: Welcome to Hall 1! Start at the breakfast counter downstairs.")
             elif self.quest == 2:
-                self.quest = 3
-                self.award(50, "ISHA ↔ DEV", "ISHA: Thanks! Zoya is studying in the library upstairs—go find her.")
+                self.add_message("AARAV", "Isha is waiting for that tray, on the other side of our hall.")
             elif self.quest == 5:
                 self.add_message("AARAV", "Ready for a friendly three-hit spar? Press F near me—no grudges, just practice!")
             elif self.quest == 6:
@@ -320,17 +350,22 @@ def draw_actor(surface, actor, hero=False):
     pygame.draw.rect(surface, (38, 52, 86), rect(x + 1, y - 11, 4, 10))
     pygame.draw.rect(surface, (210, 235, 255), rect(x - 6, y - 2, 5, 3))
     pygame.draw.rect(surface, (210, 235, 255), rect(x + 1, y - 2, 5, 3))
+    pygame.draw.rect(surface, (16, 23, 47), rect(x - 7, y - 20, 14, 12))
     pygame.draw.rect(surface, actor.shirt, rect(x - 6, y - 19, 12, 10))
+    pygame.draw.rect(surface, tuple(min(255, c + 34) for c in actor.shirt), rect(x - 5, y - 18, 3, 7))
+    pygame.draw.rect(surface, (25, 36, 69), rect(x - 6, y - 10, 12, 2))
     pygame.draw.rect(surface, (25, 37, 70), rect(x - 9 if actor.direction > 0 else x + 5, y - 18, 3, 11))
     pygame.draw.rect(surface, skin, rect(x - 4, y - 27, 8, 9))
     pygame.draw.rect(surface, actor.hair, rect(x - 5, y - 29, 10, 4))
     pygame.draw.rect(surface, actor.hair, rect(x - 5, y - 26, 2, 4))
+    pygame.draw.rect(surface, (29, 39, 66), rect(x + actor.direction * 2, y - 24, 2, 1))
     if hero:
         # Dev's distinct blue hoodie and small silver earphone accent.
         pygame.draw.rect(surface, (132, 210, 255), rect(x - 5, y - 19, 12, 2))
         pygame.draw.rect(surface, (225, 245, 255), rect(x + actor.direction * 4, y - 24, 1, 2))
         if actor.attack_flash:
-            pygame.draw.rect(surface, (238, 176, 133), rect(x + actor.direction * 7, y - 17, actor.direction * 7, 3))
+            arm = rect(x + 7, y - 17, 7, 3) if actor.direction > 0 else rect(x - 14, y - 17, 7, 3)
+            pygame.draw.rect(surface, (238, 176, 133), arm)
     label(surface, actor.name.upper(), x, y + 4, MINT if hero else (207, 222, 255), FONT, True)
 
 
@@ -359,6 +394,15 @@ def draw_building(surface, world):
     pygame.draw.rect(surface, (30, 51, 89), rect(20, 22, 440, 225))
     pygame.draw.rect(surface, (68, 90, 136), rect(20, 22, 8, 225))
     pygame.draw.rect(surface, (41, 65, 108), rect(452, 22, 8, 225))
+    # Brick texture and climbing plants stop the building from reading as a flat box.
+    for by in range(29, 242, 9):
+        offset = 0 if (by // 9) % 2 else 9
+        for bx in range(29 - offset, 452, 18):
+            pygame.draw.line(surface, (49, 72, 113), (bx, by), (bx + 12, by), 1)
+    for vx in (24, 449):
+        for vy in range(43, 224, 17):
+            pygame.draw.line(surface, (45, 128, 102), (vx, vy), (vx + (3 if vx < 100 else -3), vy + 13), 1)
+            pygame.draw.circle(surface, (78, 178, 127), (vx + (3 if vx < 100 else -3), vy + 8), 2)
     # Three floors, each with two rooms and a hall in the centre.
     rooms = [(33, 152, 417, 48, (94, 62, 51)), (33, 93, 417, 48, (61, 82, 117)), (33, 34, 417, 48, (66, 69, 111))]
     names = [("GROUND FLOOR", "MESS · BREAKFAST / LUNCH / DINNER"), ("FLOOR 1", "HALL 1 · DEV + 4 FRIENDS"), ("FLOOR 2", "LIBRARY · STUDY / MUSIC")]
@@ -378,6 +422,11 @@ def draw_building(surface, world):
             pygame.draw.rect(surface, (38, 57, 96), rect(divider, ry + 3, 3, rh - 5))
         for px, title in zip((91, 238, 376), room_labels[idx]):
             label(surface, title, px, ry + 20, (232, 239, 255), FONT, True)
+        # Floorboards and a gentle coloured rim distinguish each playable level.
+        accent = ((224, 150, 93), (104, 208, 187), (171, 139, 239))[idx]
+        pygame.draw.line(surface, accent, (rx + 2, ry + rh - 3), (rx + rw - 2, ry + rh - 3), 1)
+        for fx in range(rx + 4, rx + rw - 4, 16):
+            pygame.draw.line(surface, tuple(max(0, c - 16) for c in col), (fx, ry + rh - 8), (fx + 10, ry + rh - 8), 1)
     # Decor: windows, beds, library shelves, music gear, and a visible canteen counter.
     for wx in (54, 168, 282, 396):
         pygame.draw.rect(surface, (20, 43, 74), rect(wx, 105, 29, 20))
@@ -392,6 +441,20 @@ def draw_building(surface, world):
     for tx in (68, 129, 292, 353):
         pygame.draw.rect(surface, (99, 66, 48), rect(tx, 181, 32, 4))
         pygame.draw.rect(surface, (174, 129, 87), rect(tx + 12, 185, 7, 11))
+    # Food covers, menu lights and steaming bowls make the ground-floor mess feel alive.
+    for bowl_x, bowl_col in ((300, (247, 181, 93)), (325, (139, 220, 180)), (350, (241, 107, 121))):
+        pygame.draw.ellipse(surface, bowl_col, rect(bowl_x, 172, 11, 5))
+        pygame.draw.line(effects, (255, 245, 213, 95), (bowl_x + 5, 169), (bowl_x + 3, 161), 1)
+    pygame.draw.rect(surface, (35, 24, 48), rect(53, 165, 73, 13))
+    label(surface, "MENU  B/L/D", 89, 167, GOLD, FONT, True)
+    # Hall 1 gets a couch, noticeboard and potted plant—the shared home base.
+    pygame.draw.rect(surface, (63, 45, 91), rect(202, 128, 58, 9))
+    pygame.draw.rect(surface, (125, 89, 171), rect(205, 124, 52, 6))
+    pygame.draw.rect(surface, (103, 70, 48), rect(270, 130, 9, 8))
+    pygame.draw.circle(surface, (75, 183, 121), (274, 126), 6)
+    pygame.draw.rect(surface, (89, 65, 47), rect(168, 112, 20, 18))
+    pygame.draw.rect(surface, (239, 207, 119), rect(170, 114, 16, 14))
+    label(surface, "QUESTS", 178, 117, (80, 63, 54), FONT, True)
     for sx in (63, 104, 345, 390):
         pygame.draw.rect(surface, (60, 40, 46), rect(sx, 49, 22, 26))
         for by, book in zip((53, 59, 66), ((239, 123, 108), (107, 206, 183), (246, 205, 95))):
@@ -423,12 +486,12 @@ def draw_building(surface, world):
 
 def draw_hud(surface, world, player):
     # Header
-    panel(surface, rect(9, 9, 184, 33))
+    panel(surface, rect(9, 9, 202, 35), (10, 22, 51, 238), (104, 186, 239))
     label(surface, "HOSTEL HEIGHTS", 16, 14, MINT, FONT_BIG)
     label(surface, "FIRST WEEK ADVENTURE", 17, 31, (163, 191, 237), FONT)
-    panel(surface, rect(276, 9, 195, 34))
+    panel(surface, rect(252, 9, 219, 35), (10, 22, 51, 238), (238, 185, 99))
     label(surface, "MISSION", 299, 14, GOLD, FONT)
-    label(surface, world.objective(), 299, 26, WHITE, FONT)
+    label(surface, world.objective(), 261, 27, WHITE, FONT)
     # hearts
     for i in range(3):
         col = (246, 92, 117) if i < player.hearts else (69, 81, 111)
@@ -453,27 +516,38 @@ def draw_hud(surface, world, player):
 
 
 def main():
+    from presentation import Renderer
+    renderer = Renderer()
     world, player = World(), Player()
     running = True
+    paused = False
+    accumulator = 0.0
     while running:
-        dt = clock.tick(60)
+        dt = min(clock.tick(60) / 1000, .1)
         for event in pygame.event.get():
             if event.type == pygame.QUIT: running = False
             if event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE: running = False
-                if event.key == pygame.K_e: world.interact(player)
-                if event.key == pygame.K_f: world.spar(player)
-                if event.key in (pygame.K_SPACE, pygame.K_w, pygame.K_UP): player.jump_request = 6
-        world.physics(player, pygame.key.get_pressed())
-        world.update(player)
-        draw_building(canvas, world)
-        for npc in world.npcs: draw_actor(canvas, npc)
-        draw_actor(canvas, player, True)
-        draw_hud(canvas, world, player)
-        pygame.transform.scale(canvas, screen.get_size(), screen)
+                if event.key == pygame.K_p: paused = not paused
+                if event.key == pygame.K_r and world.quest == 9:
+                    world, player = World(), Player()
+                if not paused:
+                    if event.key == pygame.K_e: world.interact(player)
+                    if event.key == pygame.K_f: world.spar(player)
+                    if event.key == pygame.K_SPACE: player.jump_request = 6
+        if not paused:
+            accumulator += dt
+            while accumulator >= 1 / 60:
+                world.physics(player, pygame.key.get_pressed())
+                world.update(player)
+                accumulator -= 1 / 60
+        else:
+            accumulator = 0
+        renderer.draw(world, player, screen, paused)
         pygame.display.flip()
     pygame.quit()
 
 
 if __name__ == "__main__":
     main()
+
